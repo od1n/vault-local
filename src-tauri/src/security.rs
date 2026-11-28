@@ -14,6 +14,10 @@ use std::path::PathBuf;
 /// por lo que no se restringe a un directorio específico — el usuario puede guardar
 /// en cualquier ubicación a la que tenga acceso.
 pub fn validate_file_path(path: &str) -> Result<PathBuf, String> {
+    // Rechazar bytes nulos y rutas con traversal de directorios
+    if path.contains('\0') {
+        return Err("Ruta no permitida: contiene caracteres nulos".to_string());
+    }
     let path = PathBuf::from(path);
 
     // Rechazar rutas con traversal de directorios

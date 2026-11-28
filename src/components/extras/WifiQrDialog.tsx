@@ -23,13 +23,13 @@ export function wifiPayload(entry: Entry): string | null {
 /** Muestra un QR para conectarse a la red escaneándolo con la cámara del teléfono. */
 export function WifiQrDialog({ entry, onClose }: { entry: Entry; onClose: () => void }) {
   const tr = useTr();
-  const [svg, setSvg] = useState<string | null>(null);
+  const [qrUrl, setQrUrl] = useState<string | null>(null);
 
   useEffect(() => {
     const payload = wifiPayload(entry);
     if (!payload) return;
-    QRCode.toString(payload, { type: 'svg', margin: 2, errorCorrectionLevel: 'M' }).then(setSvg);
-    return () => setSvg(null);
+    QRCode.toDataURL(payload, { width: 260, margin: 2, errorCorrectionLevel: 'M' }).then(setQrUrl);
+    return () => setQrUrl(null);
   }, [entry]);
 
   return (
@@ -39,8 +39,10 @@ export function WifiQrDialog({ entry, onClose }: { entry: Entry; onClose: () => 
           <h2 className="modal-title">{tr(`Conectarse a «${entry.title}»`, `Connect to “${entry.title}”`)}</h2>
         </div>
         <div className="modal-body" style={{ textAlign: 'center' }}>
-          {svg ? (
-            <div style={{ background: '#fff', padding: 12, borderRadius: 8, display: 'inline-block', width: 260 }} dangerouslySetInnerHTML={{ __html: svg }} />
+          {qrUrl ? (
+            <div style={{ background: '#fff', padding: 12, borderRadius: 8, display: 'inline-block', width: 260 }}>
+              <img src={qrUrl} alt={tr('Código QR Wi-Fi', 'Wi-Fi QR code')} style={{ width: '100%', height: 'auto', display: 'block' }} />
+            </div>
           ) : (
             <p>{tr('Completa el nombre de la red (SSID) para generar el código.', 'Fill in the network name (SSID) to generate the code.')}</p>
           )}

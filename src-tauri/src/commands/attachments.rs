@@ -6,6 +6,7 @@ use std::fs;
 use chrono::Utc;
 use secrecy::ExposeSecret;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::crypto::cipher;
 use crate::db::models::AttachmentMeta;
@@ -52,6 +53,9 @@ pub fn add_attachment(
 
     let guard = with_vault!(state);
     let vault = guard.as_ref().unwrap();
+    if vault.read_only {
+        return Err("No disponible en modo solo lectura".to_string());
+    }
 
     // Verificar que la entrada existe antes de adjuntar
     repository::get_entry_raw(&vault.connection, &entry_id)?;
@@ -66,9 +70,10 @@ pub fn add_attachment(
         ));
     }
 
-    // Leer el contenido del archivo usando la ruta validada
-    let file_data =
-        fs::read(&validated_path).map_err(|e| format!("Error al leer archivo: {}", e))?;
+    // Leer el contenido del archivo usando la ruta validada (zeroizado al salir del scope)
+    let file_data = Zeroizing::new(
+        fs::read(&validated_path).map_err(|e| format!("Error al leer archivo: {}", e))?,
+    );
 
     // Extraer el nombre del archivo desde la ruta validada
     let filename = std::path::Path::new(&validated_path)
@@ -146,12 +151,12 @@ pub fn download_attachment(
     let (_meta, encrypted_data) =
         repository::get_attachment_data(&vault.connection, &attachment_id)?;
 
-    // Descifrar los datos con la clave de cifrado
+    // Descifrar los datos con la clave de cifrado (zeroizado al salir del scope)
     let enc_key = &vault.enc_key.expose_secret().0;
-    let decrypted = cipher::decrypt(enc_key, &encrypted_data)?;
+    let decrypted = Zeroizing::new(cipher::decrypt(enc_key, &encrypted_data)?);
 
     // Escribir el archivo descifrado en la ruta validada
-    fs::write(&validated_path, &decrypted)
+    fs::write(&validated_path, decrypted.as_slice())
         .map_err(|e| format!("Error al guardar archivo: {}", e))?;
 
     Ok(())
@@ -168,6 +173,9 @@ pub fn delete_attachment(
 ) -> Result<(), String> {
     let guard = with_vault!(state);
     let vault = guard.as_ref().unwrap();
+    if vault.read_only {
+        return Err("No disponible en modo solo lectura".to_string());
+    }
 
     repository::delete_attachment(&vault.connection, &attachment_id)
 }

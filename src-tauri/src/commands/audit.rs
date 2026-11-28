@@ -8,6 +8,7 @@ use chrono::Utc;
 use secrecy::ExposeSecret;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 use crate::crypto::cipher;
 use crate::db::models::EntryData;
@@ -164,7 +165,7 @@ pub fn run_password_audit(state: tauri::State<'_, AppState>) -> Result<AuditResu
         let (_category, _title, encrypted_data, _favorite, _created_at, updated_at) =
             repository::get_entry_raw(&vault.connection, &entry_meta.id)?;
 
-        let decrypted = cipher::decrypt(enc_key, &encrypted_data)?;
+        let decrypted = Zeroizing::new(cipher::decrypt(enc_key, &encrypted_data)?);
         let entry_data: EntryData = serde_json::from_slice(&decrypted)
             .map_err(|e| format!("Error al deserializar entrada '{}': {}", entry_meta.id, e))?;
 
@@ -326,7 +327,7 @@ pub fn quick_audit_summary(state: tauri::State<'_, AppState>) -> Result<AuditSum
         let (_category, _title, encrypted_data, _favorite, _created_at, updated_at) =
             repository::get_entry_raw(&vault.connection, &entry_meta.id)?;
 
-        let decrypted = cipher::decrypt(enc_key, &encrypted_data)?;
+        let decrypted = Zeroizing::new(cipher::decrypt(enc_key, &encrypted_data)?);
         let entry_data: EntryData = serde_json::from_slice(&decrypted)
             .map_err(|e| format!("Error al deserializar entrada '{}': {}", entry_meta.id, e))?;
 
@@ -436,9 +437,10 @@ pub fn check_hibp(
     let mut resultados: Vec<HibpResult> = Vec::new();
     let mut es_primera_peticion = true;
 
-    // Crear cliente HTTP para las peticiones a la API de HIBP
+    // Crear cliente HTTP con timeout explícito para las peticiones a la API de HIBP
     let client = reqwest::blocking::Client::builder()
         .user_agent("VaultLocal-PasswordManager")
+        .timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|e| format!("Error al crear cliente HTTP: {}", e))?;
 
@@ -447,7 +449,7 @@ pub fn check_hibp(
         let (_category, _title, encrypted_data, _favorite, _created_at, _updated_at) =
             repository::get_entry_raw(&vault.connection, &entry_meta.id)?;
 
-        let decrypted = cipher::decrypt(enc_key, &encrypted_data)?;
+        let decrypted = Zeroizing::new(cipher::decrypt(enc_key, &encrypted_data)?);
         let entry_data: EntryData = serde_json::from_slice(&decrypted)
             .map_err(|e| format!("Error al deserializar entrada '{}': {}", entry_meta.id, e))?;
 
@@ -474,10 +476,11 @@ pub fn check_hibp(
             let prefijo = &hash_completo[..5];
             let sufijo = &hash_completo[5..];
 
-            // Consultar la API de HIBP con el prefijo (k-anonymity)
+            // Consultar la API de HIBP con el prefijo (k-anonymity + relleno contra análisis de tamaño)
             let url = format!("https://api.pwnedpasswords.com/range/{}", prefijo);
             let respuesta = client
                 .get(&url)
+                .header("Add-Padding", "true")
                 .send()
                 .map_err(|e| format!("Error al consultar HIBP: {}", e))?;
 

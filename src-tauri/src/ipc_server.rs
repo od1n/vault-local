@@ -2,10 +2,10 @@
 // Escucha en 127.0.0.1:51820 y responde solicitudes JSON-RPC.
 // Solo acepta conexiones desde localhost con token de autenticación.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
@@ -15,6 +15,7 @@ use rand::RngCore;
 use rusqlite::Connection;
 use secrecy::{ExposeSecret, Secret};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::crypto::cipher;
 use crate::db::models::{EntryData, EntryMeta};
@@ -23,6 +24,35 @@ use crate::state::EncKey;
 
 /// Puerto TCP donde escucha el servidor IPC.
 const IPC_PORT: u16 = 51820;
+
+/// Tamaño máximo permitido para una solicitud IPC (64 KiB) para evitar agotamiento de memoria.
+const MAX_IPC_REQUEST_BYTES: u64 = 64 * 1024;
+
+/// Número máximo de conexiones IPC concurrentes para evitar agotamiento de hilos.
+const MAX_CONCURRENT_HANDLERS: usize = 16;
+
+/// Contador de manejadores IPC activos.
+static ACTIVE_HANDLERS: AtomicUsize = AtomicUsize::new(0);
+
+struct HandlerGuard;
+
+impl Drop for HandlerGuard {
+    fn drop(&mut self) {
+        ACTIVE_HANDLERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Comparación en tiempo constante para evitar ataques de temporización sobre tokens.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
 
 /// Solicitud IPC entrante desde la extensión del navegador.
 #[derive(Deserialize)]
@@ -110,6 +140,11 @@ pub fn start(
     let token_path = app_data_dir.join("ipc.token");
     std::fs::write(&token_path, &token)
         .map_err(|e| format!("Error al guardar token IPC: {}", e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&token_path, std::fs::Permissions::from_mode(0o600));
+    }
 
     // Crear estado interno del servidor
     let internal_state = Arc::new(Mutex::new(IpcInternalState {
@@ -219,15 +254,26 @@ fn run_server(state: Arc<Mutex<IpcInternalState>>, shutdown: Arc<AtomicBool>) {
                     continue;
                 }
 
+                let prev = ACTIVE_HANDLERS.fetch_add(1, Ordering::SeqCst);
+                if prev >= MAX_CONCURRENT_HANDLERS {
+                    ACTIVE_HANDLERS.fetch_sub(1, Ordering::SeqCst);
+                    eprintln!("[IPC] Límite de conexiones concurrentes alcanzado");
+                    continue;
+                }
+
                 let state_clone = Arc::clone(&state);
                 let shutdown_clone = Arc::clone(&shutdown);
 
-                thread::Builder::new()
+                if thread::Builder::new()
                     .name("ipc-handler".to_string())
                     .spawn(move || {
+                        let _guard = HandlerGuard;
                         handle_connection(stream, state_clone, shutdown_clone);
                     })
-                    .ok();
+                    .is_err()
+                {
+                    ACTIVE_HANDLERS.fetch_sub(1, Ordering::SeqCst);
+                }
             }
             Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 // No hay conexiones pendientes, esperar un poco
@@ -254,47 +300,49 @@ fn handle_connection(
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
-    let reader = BufReader::new(stream.try_clone().unwrap_or_else(|_| {
-        // Si no podemos clonar el stream, usamos el original para leer
-        // y no podremos escribir. Esto no debería pasar en la práctica.
-        panic!("No se pudo clonar TcpStream");
-    }));
+    let Ok(read_stream) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(read_stream.take(MAX_IPC_REQUEST_BYTES + 1));
+    let mut line = String::new();
 
-    for line in reader.lines() {
-        let line = match line {
-            Ok(l) => l,
-            Err(_) => break,
-        };
-
-        if line.trim().is_empty() {
-            continue;
+    match reader.read_line(&mut line) {
+        Ok(0) | Err(_) => return,
+        Ok(n) if n as u64 > MAX_IPC_REQUEST_BYTES => {
+            let response = IpcResponse {
+                success: false,
+                data: serde_json::Value::Null,
+                error: Some("Solicitud IPC demasiado grande".to_string()),
+            };
+            let _ = write_response(&mut stream, &response);
+            return;
         }
-
-        // Parsear solicitud JSON
-        let request: IpcRequest = match serde_json::from_str(&line) {
-            Ok(r) => r,
-            Err(e) => {
-                let response = IpcResponse {
-                    success: false,
-                    data: serde_json::Value::Null,
-                    error: Some(format!("JSON inválido: {}", e)),
-                };
-                let _ = write_response(&mut stream, &response);
-                break;
-            }
-        };
-
-        // Procesar solicitud
-        let response = process_request(&request, &state);
-
-        // Escribir respuesta
-        if write_response(&mut stream, &response).is_err() {
-            break;
-        }
-
-        // Una solicitud por conexión (simplifica el protocolo)
-        break;
+        Ok(_) => {}
     }
+
+    if line.trim().is_empty() {
+        return;
+    }
+
+    // Parsear solicitud JSON
+    let request: IpcRequest = match serde_json::from_str(&line) {
+        Ok(r) => r,
+        Err(e) => {
+            let response = IpcResponse {
+                success: false,
+                data: serde_json::Value::Null,
+                error: Some(format!("JSON inválido: {}", e)),
+            };
+            let _ = write_response(&mut stream, &response);
+            return;
+        }
+    };
+
+    // Procesar solicitud
+    let response = process_request(&request, &state);
+
+    // Escribir respuesta
+    let _ = write_response(&mut stream, &response);
 }
 
 /// Escribe una respuesta JSON seguida de un salto de línea.
@@ -331,7 +379,9 @@ fn process_request(request: &IpcRequest, state: &Arc<Mutex<IpcInternalState>>) -
         }
     };
 
-    if request.token.is_empty() || request.token != state_guard.token {
+    if request.token.is_empty()
+        || !constant_time_eq(request.token.as_bytes(), state_guard.token.as_bytes())
+    {
         return IpcResponse {
             success: false,
             data: serde_json::Value::Null,
@@ -424,7 +474,7 @@ fn handle_get_credentials(params: &serde_json::Value, state: &IpcInternalState) 
     // Descifrar los datos
     let enc_key = &state.enc_key.expose_secret().0;
     let decrypted = match cipher::decrypt(enc_key, &encrypted_data) {
-        Ok(d) => d,
+        Ok(d) => Zeroizing::new(d),
         Err(e) => {
             return IpcResponse {
                 success: false,
@@ -612,7 +662,7 @@ fn handle_list_for_url(params: &serde_json::Value, state: &IpcInternalState) -> 
         };
 
         let decrypted = match cipher::decrypt(enc_key, &raw.2) {
-            Ok(d) => d,
+            Ok(d) => Zeroizing::new(d),
             Err(_) => continue,
         };
 
@@ -639,13 +689,18 @@ fn handle_list_for_url(params: &serde_json::Value, state: &IpcInternalState) -> 
             }
         }
 
-        // También buscar coincidencia en el título de la entrada
+        // También buscar coincidencia en el título de la entrada usando la etiqueta principal
+        // del dominio (no subdominios como "google.sitio-falso.com" ni etiquetas muy cortas)
         if !found {
             let title_lower = entry.title.to_lowercase();
             let domain_lower = target_domain.to_lowercase();
-            // Extraer nombre base del dominio (sin TLD)
-            let domain_base = domain_lower.split('.').next().unwrap_or(&domain_lower);
-            if !domain_base.is_empty() && title_lower.contains(domain_base) {
+            let parts: Vec<&str> = domain_lower.split('.').collect();
+            let domain_base = if parts.len() >= 2 {
+                parts[parts.len() - 2]
+            } else {
+                domain_lower.as_str()
+            };
+            if domain_base.len() >= 4 && title_lower.contains(domain_base) {
                 found = true;
             }
         }

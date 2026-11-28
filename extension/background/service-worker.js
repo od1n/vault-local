@@ -106,6 +106,13 @@ function sendNative(method, params = {}) {
  *   Responde con el resultado del servidor IPC.
  */
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  // Solo aceptar solicitudes desde páginas privilegiadas de esta misma extensión (popup),
+  // nunca desde content scripts inyectados en páginas web ni desde extensiones externas.
+  if (sender.id !== chrome.runtime.id || sender.tab) {
+    sendResponse({ success: false, error: 'Origen no autorizado' });
+    return false;
+  }
+
   if (msg.type === 'vault_request') {
     sendNative(msg.method, msg.params || {}).then((response) => {
       sendResponse(response);

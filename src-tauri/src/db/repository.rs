@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use rusqlite::{params, Connection};
+use zeroize::Zeroizing;
 
 use super::models::{AttachmentMeta, EntryMeta};
 
@@ -15,17 +16,18 @@ pub fn open_db(db_path: &Path, db_key: &[u8; 32]) -> Result<Connection, String> 
     let conn =
         Connection::open(db_path).map_err(|e| format!("Error al abrir la base de datos: {}", e))?;
 
-    // Configurar la clave de SQLCipher en formato hex raw
-    let hex_key = hex::encode(db_key);
-    conn.execute_batch(&format!("PRAGMA key = \"x'{}'\";", hex_key))
+    // Configurar la clave de SQLCipher en formato hex raw (zeroizado al salir del scope)
+    let hex_key = Zeroizing::new(hex::encode(db_key));
+    let pragma_key = Zeroizing::new(format!("PRAGMA key = \"x'{}'\";", hex_key.as_str()));
+    conn.execute_batch(&pragma_key)
         .map_err(|e| format!("Error al configurar clave SQLCipher: {}", e))?;
 
     // Verificar que la clave es correcta intentando leer la base de datos
     conn.execute_batch("SELECT count(*) FROM sqlite_master;")
         .map_err(|_| "Contraseña incorrecta o base de datos corrupta".to_string())?;
 
-    // Habilitar claves foráneas para integridad referencial (ej: CASCADE en adjuntos)
-    conn.execute_batch("PRAGMA foreign_keys = ON;")
+    // Habilitar claves foráneas y tiempo de espera ante bloqueos concurrentes (IPC + app)
+    conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;")
         .map_err(|e| format!("Error al habilitar claves foráneas: {}", e))?;
 
     migrate(&conn)?;

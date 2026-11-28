@@ -191,9 +191,9 @@ function ShareCard({
   dateText: string;
 }) {
   const tr = useTr();
-  const [svg, setSvg] = useState<string>('');
+  const [qrUrl, setQrUrl] = useState<string>('');
   useEffect(() => {
-    QRCode.toString(share.code, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' }).then(setSvg);
+    QRCode.toDataURL(share.code, { width: 220, margin: 1, errorCorrectionLevel: 'M' }).then(setQrUrl);
   }, [share.code]);
 
   return (
@@ -207,7 +207,9 @@ function ShareCard({
             {tr('Bóveda', 'Vault')}: <strong>{setup.vault_name}</strong> · {tr('Código de las hojas', 'Sheet code')}: <strong>{setup.key_id}</strong> · {dateText}
           </div>
         </div>
-        <div className="share-qr" dangerouslySetInnerHTML={{ __html: svg }} />
+        <div className="share-qr">
+          {qrUrl && <img src={qrUrl} alt={tr(`Código QR parte ${share.part}`, `QR code part ${share.part}`)} />}
+        </div>
       </div>
       <ol className="share-words">
         {share.words.map((w, i) => (

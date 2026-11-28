@@ -14,6 +14,9 @@ use crate::ipc_server;
 use crate::lockout::LockoutState;
 use crate::state::{AppState, EncKey, VaultState};
 
+/// Longitud máxima permitida para la contraseña maestra (previene denegación de servicio en Argon2id).
+const MAX_PASSWORD_BYTES: usize = 1024;
+
 /// Token de verificación para validar que la contraseña es correcta.
 const VERIFY_TOKEN: &str = "VAULT_LOCAL_OK_v1";
 
@@ -188,6 +191,14 @@ pub fn create_vault(
     state: tauri::State<'_, AppState>,
     password: String,
 ) -> Result<(), String> {
+    let password = Zeroizing::new(password);
+    if password.is_empty() {
+        return Err("La contraseña maestra no puede estar vacía".to_string());
+    }
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Err("La contraseña maestra excede el límite permitido".to_string());
+    }
+
     // Verificar que no existe un vault previo
     let db_path = get_db_path(&app)?;
     if db_path.exists() {
@@ -231,9 +242,7 @@ pub fn create_vault(
     // Zeroizar la clave de la base de datos (la copia queda protegida en VaultState)
     db_key.zeroize();
 
-    // Zeroizar la contraseña original
-    let mut password = password;
-    password.zeroize();
+    // La contraseña original se zeroiza automáticamente al salir del scope (Zeroizing)
 
     // Almacenar el estado del vault desbloqueado
     let vault_state = VaultState {
@@ -270,6 +279,11 @@ pub fn unlock_vault(
     state: tauri::State<'_, AppState>,
     password: String,
 ) -> Result<(), String> {
+    let password = Zeroizing::new(password);
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Err("Contraseña incorrecta".to_string());
+    }
+
     // Cargar estado de bloqueo y verificar si se permite un nuevo intento
     let lockout_path = get_lockout_path(&app)?;
     let mut lockout = LockoutState::load(&lockout_path);
@@ -304,9 +318,8 @@ pub fn unlock_vault(
     lockout.reset();
     let _ = lockout.save(&lockout_path);
 
-    // Zeroizar la contraseña original
-    let mut password = password;
-    password.zeroize();
+    // La contraseña original se zeroiza automáticamente al salir del scope (Zeroizing)
+    drop(password);
 
     install_unlocked(&app, &state, conn, ipc_db_key, enc_key, db_path)?;
 
@@ -433,6 +446,15 @@ pub fn change_master_password(
     current_password: String,
     new_password: String,
 ) -> Result<(), String> {
+    let current_password = Zeroizing::new(current_password);
+    let new_password = Zeroizing::new(new_password);
+    if new_password.is_empty() {
+        return Err("La nueva contraseña maestra no puede estar vacía".to_string());
+    }
+    if current_password.len() > MAX_PASSWORD_BYTES || new_password.len() > MAX_PASSWORD_BYTES {
+        return Err("La contraseña maestra excede el límite permitido".to_string());
+    }
+
     // 1. Verificar la contraseña actual
     let db_path_open = state
         .vault
@@ -557,12 +579,11 @@ pub fn change_master_password(
     // desbloqueo con la contraseña NUEVA termina el cambio.
     let finish = |vault: &VaultState| -> Result<(), String> {
         // 6. Re-cifrar la base de datos con PRAGMA rekey
+        let rekey_hex = Zeroizing::new(hex::encode(new_db_key));
+        let rekey_sql = Zeroizing::new(format!("PRAGMA rekey = \"x'{}'\";", rekey_hex.as_str()));
         vault
             .connection
-            .execute_batch(&format!(
-                "PRAGMA rekey = \"x'{}'\";",
-                hex::encode(new_db_key)
-            ))
+            .execute_batch(&rekey_sql)
             .map_err(|e| format!("Error al re-cifrar la base de datos: {}", e))?;
         // 7. Activar el salt nuevo y el acceso de emergencia nuevo
         activate_salt(&salt_path, &new_salt)?;
@@ -615,11 +636,9 @@ pub fn change_master_password(
         ipc_db_key.zeroize();
     }
 
-    // 9. Zeroizar contraseñas y claves temporales
-    let mut current_password = current_password;
-    let mut new_password = new_password;
-    current_password.zeroize();
-    new_password.zeroize();
+    // 9. Las contraseñas se zeroizan automáticamente al salir del scope (Zeroizing)
+    drop(current_password);
+    drop(new_password);
 
     Ok(())
 }
