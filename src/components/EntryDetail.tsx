@@ -146,6 +146,7 @@ export function EntryDetail({ entry, onEdit, onDelete, onClose, onToggleFavorite
   const { copiedField, countdown, copyToClipboard, copyFieldToClipboard } = useClipboard();
 
   useEffect(() => {
+    setRevealedFields(new Set());
     invoke<AttachmentMeta[]>('list_attachments', { entryId: entry.id })
       .then(setAttachments)
       .catch(() => setAttachments([]));
@@ -504,7 +505,8 @@ export function EntryDetail({ entry, onEdit, onDelete, onClose, onToggleFavorite
 
       default: {
         // text / password — original behavior
-        const showMasked = field.sensitive && !isRevealed;
+        const isSecret = field.sensitive || fieldType === 'password';
+        const showMasked = isSecret && !isRevealed;
         return (
           <div className="field-row" key={index}>
             <div className="field-info">
@@ -519,7 +521,7 @@ export function EntryDetail({ entry, onEdit, onDelete, onClose, onToggleFavorite
               ) : (
                 <button
                   className="btn-icon"
-                  onClick={() => field.sensitive ? copyFieldToClipboard(entry.id, index, fieldId, field.name) : copyToClipboard(field.value, fieldId, field.name)}
+                  onClick={() => isSecret ? copyFieldToClipboard(entry.id, index, fieldId, field.name) : copyToClipboard(field.value, fieldId, field.name)}
                   aria-label={tr('Copiar', 'Copy')}
                 >
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -528,7 +530,7 @@ export function EntryDetail({ entry, onEdit, onDelete, onClose, onToggleFavorite
                   </svg>
                 </button>
               )}
-              {field.sensitive && (
+              {isSecret && (
                 <button
                   className="btn-icon"
                   onClick={() => toggleReveal(index)}

@@ -80,14 +80,14 @@ export function PasswordGenerator({ onSelect, standalone }: PasswordGeneratorPro
           {copiedField === 'pwgen' ? (
             <span className="copied-badge">{tr('Copiado', 'Copied')}</span>
           ) : (
-            <button className="btn-icon" onClick={() => copyToClipboard(password, 'pwgen', tr('Contraseña generada', 'Generated password'))} aria-label={tr('Copiar', 'Copy')}>
+            <button type="button" className="btn-icon" onClick={() => copyToClipboard(password, 'pwgen', tr('Contraseña generada', 'Generated password'))} aria-label={tr('Copiar', 'Copy')}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
                 <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
               </svg>
             </button>
           )}
-          <button className="btn-icon" onClick={generate} aria-label={tr('Regenerar', 'Regenerate')}>
+          <button type="button" className="btn-icon" onClick={generate} aria-label={tr('Regenerar', 'Regenerate')}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="23,4 23,10 17,10" />
               <polyline points="1,20 1,14 7,14" />
@@ -159,7 +159,7 @@ export function PasswordGenerator({ onSelect, standalone }: PasswordGeneratorPro
 
       {onSelect && (
         <div className="pwgen-footer">
-          <button className="btn btn-primary btn-sm" onClick={() => onSelect(password)}>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => onSelect(password)}>
             {tr('Usar contraseña', 'Use password')}
           </button>
         </div>

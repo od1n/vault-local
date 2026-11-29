@@ -54,8 +54,21 @@ export function EntryForm({ entry, onSave, onCancel, isPremium = false, onUpgrad
   const [favorite, setFavorite] = useState(entry?.favorite || false);
   const [titleError, setTitleError] = useState(false);
   const [pwgenFieldIndex, setPwgenFieldIndex] = useState<number | null>(null);
+  const [revealedFields, setRevealedFields] = useState<Set<number>>(new Set());
   const [attachments, setAttachments] = useState<AttachmentMeta[]>([]);
   const [attachmentLoading, setAttachmentLoading] = useState(false);
+
+  const toggleRevealField = useCallback((index: number) => {
+    setRevealedFields((prev) => {
+      const next = new Set(prev);
+      if (next.has(index)) {
+        next.delete(index);
+      } else {
+        next.add(index);
+      }
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     if (!isEditing) {
@@ -98,6 +111,14 @@ export function EntryForm({ entry, onSave, onCancel, isPremium = false, onUpgrad
     if (pwgenFieldIndex === index) {
       setPwgenFieldIndex(null);
     }
+    setRevealedFields((prev) => {
+      const next = new Set<number>();
+      prev.forEach((i) => {
+        if (i < index) next.add(i);
+        else if (i > index) next.add(i - 1);
+      });
+      return next;
+    });
   }, [pwgenFieldIndex]);
 
   const handleSubmit = useCallback(
@@ -208,7 +229,8 @@ export function EntryForm({ entry, onSave, onCancel, isPremium = false, onUpgrad
           </div>
         );
 
-      case 'security_qa':
+      case 'security_qa': {
+        const isRevealed = revealedFields.has(index);
         return (
           <div className="security-qa-field" style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
             <div>
@@ -223,22 +245,47 @@ export function EntryForm({ entry, onSave, onCancel, isPremium = false, onUpgrad
             </div>
             <div>
               <label className="form-label" style={{ fontSize: '11px', marginBottom: '3px' }}>{tr('Respuesta', 'Answer')}</label>
-              <input
-                className="input"
-                type="password"
-                placeholder={tr('Escribe la respuesta', 'Type the answer')}
-                value={field.value}
-                onChange={(e) => handleFieldChange(index, 'value', e.target.value)}
-              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <input
+                  className="input"
+                  type={isRevealed ? 'text' : 'password'}
+                  placeholder={tr('Escribe la respuesta', 'Type the answer')}
+                  value={field.value}
+                  onChange={(e) => handleFieldChange(index, 'value', e.target.value)}
+                  style={{ flex: 1 }}
+                />
+                <button
+                  type="button"
+                  className="btn-icon"
+                  onClick={() => toggleRevealField(index)}
+                  aria-label={isRevealed ? tr('Ocultar', 'Hide') : tr('Mostrar', 'Show')}
+                  title={isRevealed ? tr('Ocultar', 'Hide') : tr('Mostrar', 'Show')}
+                >
+                  {isRevealed ? (
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94" />
+                      <path d="M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19" />
+                      <path d="M14.12 14.12a3 3 0 11-4.24-4.24" />
+                      <line x1="1" y1="1" x2="23" y2="23" />
+                    </svg>
+                  ) : (
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         );
+      }
 
       case 'totp':
         return (
           <input
             className="input"
-            type="password"
+            type={revealedFields.has(index) ? 'text' : 'password'}
             placeholder={tr('Clave secreta (base32)', 'Secret key (base32)')}
             value={field.value}
             onChange={(e) => handleFieldChange(index, 'value', e.target.value)}
@@ -267,7 +314,7 @@ export function EntryForm({ entry, onSave, onCancel, isPremium = false, onUpgrad
         return (
           <input
             className="input"
-            type="password"
+            type={revealedFields.has(index) ? 'text' : 'password'}
             placeholder={tr('Valor', 'Value')}
             value={field.value}
             onChange={(e) => handleFieldChange(index, 'value', e.target.value)}
@@ -442,6 +489,29 @@ export function EntryForm({ entry, onSave, onCancel, isPremium = false, onUpgrad
                           style={{ flex: '0 0 40%' }}
                         />
                         {renderFieldValueInput(field, index)}
+                        {(fieldType === 'password' || fieldType === 'totp') && (
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            onClick={() => toggleRevealField(index)}
+                            aria-label={revealedFields.has(index) ? tr('Ocultar', 'Hide') : tr('Mostrar', 'Show')}
+                            title={revealedFields.has(index) ? tr('Ocultar', 'Hide') : tr('Mostrar', 'Show')}
+                          >
+                            {revealedFields.has(index) ? (
+                              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94" />
+                                <path d="M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19" />
+                                <path d="M14.12 14.12a3 3 0 11-4.24-4.24" />
+                                <line x1="1" y1="1" x2="23" y2="23" />
+                              </svg>
+                            ) : (
+                              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                                <circle cx="12" cy="12" r="3" />
+                              </svg>
+                            )}
+                          </button>
+                        )}
                         {field.sensitive && (
                           <button
                             type="button"
